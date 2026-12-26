@@ -1,4 +1,4 @@
-import { chromium } from "playwright";
+import { chromium, expect } from "playwright/test";
 import assert from "node:assert/strict";
 
 const base = process.env.WAZEX_URL || "http://127.0.0.1:4310";
@@ -40,6 +40,13 @@ try {
     meters: 1000,
     hasDetail: true,
   }));
+  // A fresh installation has no account and never requests its drive list.
+  const account = { id: "row:fixture", name: "Replay fixture", region: "row" };
+  await page.route("**/api/status", (r) =>
+    r.fulfill({
+      json: { accounts: [account], activeAccount: account.id, runs: [] },
+    }),
+  );
   await page.route("**/api/drives?*", (r) => r.fulfill({ json: drives }));
   await page.route("**/api/routes", (r) =>
     r.fulfill({
@@ -50,14 +57,13 @@ try {
   );
   await page.goto(base);
   const replay = page.getByRole("region", { name: "Your roads" });
-  await replay.locator("path").first().waitFor();
-  assert.equal(await replay.locator(".replay-network path").count(), 20);
+  await expect(replay.locator(".replay-network path")).toHaveCount(20);
+  const counter = replay.locator(".replay-count, .replay-heading span");
+  const dot = replay.locator(".replay-network circle");
   await replay.getByRole("button", { name: "Replay", exact: true }).click();
-  await page.waitForTimeout(800);
+  await expect(dot).toHaveCSS("opacity", "1");
   await replay.getByRole("button", { name: "Pause", exact: true }).click();
-  const frozen = await replay
-    .locator(".replay-count, .replay-heading span")
-    .textContent();
+  const frozen = await counter.textContent();
   const offsets = await replay
     .locator(".replay-network")
     .evaluate((el) =>
@@ -66,10 +72,7 @@ try {
       ),
     );
   await page.waitForTimeout(500);
-  assert.equal(
-    await replay.locator(".replay-count, .replay-heading span").textContent(),
-    frozen,
-  );
+  assert.equal(await counter.textContent(), frozen);
   assert.deepEqual(
     await replay
       .locator(".replay-network")
@@ -82,25 +85,14 @@ try {
   );
   await setSpeed(replay, "4\u00d7");
   await replay.getByRole("button", { name: "Continue", exact: true }).click();
-  await page.waitForTimeout(300);
+  await expect(counter).not.toHaveText(frozen);
   await setSpeed(replay, "2\u00d7");
-  assert.ok(
-    Number(
-      (
-        await replay
-          .locator(".replay-count, .replay-heading span")
-          .textContent()
-      ).split("/")[0],
-    ) >= Number(frozen.split("/")[0]),
-  );
+  assert.ok(parseInt(await counter.textContent(), 10) > parseInt(frozen, 10));
   await setSpeed(replay, "4\u00d7");
   await replay
     .getByRole("button", { name: "Replay", exact: true })
     .waitFor({ timeout: 6000 });
-  assert.equal(
-    await replay.locator(".replay-count, .replay-heading span").textContent(),
-    "20 / 20 drives",
-  );
+  await expect(counter).toHaveText("20 / 20 drives");
   for (const width of [320, 390, 760, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     await page
@@ -143,7 +135,11 @@ try {
     .getByRole("region", { name: "Your roads" })
     .getByRole("button", { name: "Replay", exact: true })
     .click();
-  await page.waitForTimeout(300);
+  // Observe an active frame so the initial hidden dot cannot pass the check.
+  await expect(counter).toHaveText(/^[1-9]\d? \/ 20 drives$/);
+  await expect(
+    replay.getByRole("button", { name: "Pause", exact: true }),
+  ).toBeVisible();
   assert.equal(
     await page
       .locator(".replay-network circle")

@@ -168,16 +168,29 @@ test(
           )
             requests.push(request.postDataJSON());
         });
+        let pending = 0,
+          peak = 0;
         await page.route("**/api/routes", async (route) => {
-          await new Promise((done) => setTimeout(done, 800));
-          await route.continue();
+          pending++;
+          peak = Math.max(peak, pending);
+          try {
+            await new Promise((done) => setTimeout(done, 800));
+            await route.continue();
+          } finally {
+            pending--;
+          }
         });
         await page.goto(base);
         const paths = page
           .getByRole("region", { name: "Your roads" })
           .locator(".replay-network path");
         await expect(paths).toHaveCount(drives.length, { timeout: 30000 });
-        assert.ok(requests.length >= 15);
+        assert.ok(peak > 1 && peak <= 4, `peak pending batches: ${peak}`);
+        assert.equal(requests.length, Math.ceil(drives.length / 200));
+        assert.deepEqual(
+          requests.flatMap((body) => body.ids).sort(),
+          drives.map((drive) => drive.id).sort(),
+        );
         assert.ok(
           requests.every(
             (body) => body.ids.length <= 200 && body.account === "row:fixture",
@@ -204,6 +217,7 @@ test(
           check:
             "production browser replay tolerates delayed batches and refreshes after time filter",
           route_requests: requests.length,
+          peak_pending_batches: peak,
         });
       } finally {
         await browser.close();

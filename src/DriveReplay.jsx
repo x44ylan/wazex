@@ -41,14 +41,12 @@ export default function DriveReplay({
       return;
     }
     const controller = new AbortController();
-    let timeout,
-      cancelled = false;
+    let cancelled = false;
     setLoad("loading");
     (async () => {
       const selected = JSON.parse(ids);
-      const result = [];
-      for (let index = 0; index < selected.length; index += 200) {
-        timeout = setTimeout(() => controller.abort(), 10000);
+      async function loadBatch(index) {
+        const timeout = setTimeout(() => controller.abort(), 10000);
         try {
           const response = await fetch("/api/routes", {
             method: "POST",
@@ -69,12 +67,26 @@ export default function DriveReplay({
             );
           if (!Array.isArray(data))
             throw new Error("The server returned unreadable routes.");
-          result.push(...data);
+          return data;
         } finally {
           clearTimeout(timeout);
         }
       }
-      return result;
+      // Overlap network latency without issuing the entire archive at once.
+      // Preserve selection order even if later batches finish first.
+      const batches = [];
+      const batchCount = Math.ceil(selected.length / 200);
+      let next = 0;
+      async function worker() {
+        while (!controller.signal.aborted && next < batchCount) {
+          const batch = next++;
+          batches[batch] = await loadBatch(batch * 200);
+        }
+      }
+      await Promise.all(
+        Array.from({ length: Math.min(4, batchCount) }, worker),
+      );
+      return batches.flat();
     })()
       .then((data) => {
         if (cancelled) return;
@@ -83,16 +95,13 @@ export default function DriveReplay({
       })
       .catch((error) => {
         if (cancelled) return;
-        setLoadError(
-          controller.signal.aborted
-            ? "Loading routes timed out."
-            : error.message,
-        );
+        const timedOut = controller.signal.aborted;
+        controller.abort();
+        setLoadError(timedOut ? "Loading routes timed out." : error.message);
         setLoad("error");
       });
     return () => {
       cancelled = true;
-      clearTimeout(timeout);
       controller.abort();
     };
   }, [account, revision, demo, ids, token]);

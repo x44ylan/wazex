@@ -86,7 +86,38 @@ export function analyze(drives, timezone = "Asia/Singapore") {
   };
 }
 
+export function routeGeometry(detail) {
+  // Waze splits one drive into ordered matched and unmatched lines. Keep
+  // their boundaries: a straight line across a gap can invent miles of road.
+  const sessions = detail?.archiveSessions?.objects;
+  const points = [],
+    breaks = [];
+  if (Array.isArray(sessions)) {
+    for (const session of sessions) {
+      if (!Array.isArray(session?.driveParts)) continue;
+      for (const part of session.driveParts) {
+        const line = readLine(part?.geometry);
+        if (!line.length) continue;
+        if (points.length) breaks.push(points.length);
+        for (const point of line) points.push(point);
+      }
+    }
+  }
+  if (!points.length) return { points: readLine(detail) };
+  return breaks.length ? { points, breaks } : { points };
+}
+
 export function routeCoordinates(detail) {
+  return routeGeometry(detail).points;
+}
+
+export function splitRoute({ points, breaks = [] }) {
+  if (!breaks.length) return [points];
+  const starts = [0, ...breaks];
+  return starts.map((start, i) => points.slice(start, starts[i + 1]));
+}
+
+function readLine(detail) {
   // Preserve source payload separately; this renderer recognizes GeoJSON and WME point arrays.
   const found = [];
   function walk(v, depth = 0) {

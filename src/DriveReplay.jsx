@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Play, Pause, RotateCcw } from "lucide-react";
-import { projectRoutes } from "./replay-geometry.js";
+import { estimatedGaps, projectRoutes } from "./replay-geometry.js";
 
 export default function DriveReplay({
   account,
@@ -25,13 +25,22 @@ export default function DriveReplay({
     progress = useRef(0),
     speedRef = useRef(speed);
   const ids = JSON.stringify(drives.map((d) => d.id).sort());
+  const [showGaps, setShowGaps] = useState(true);
+  const gaps = useMemo(() => estimatedGaps(drives, source), [drives, source]);
   const routes = useMemo(() => {
     const selected = new Set(JSON.parse(ids));
-    return projectRoutes(
+    const lines = projectRoutes(
       source.filter((r) => selected.has(r.id)),
       width,
       height,
     );
+    const drives = [];
+    for (const { id, path, first, last } of lines) {
+      if (drives.at(-1)?.id !== id) drives.push({ id, first, parts: [] });
+      drives.at(-1).last = last;
+      drives.at(-1).parts.push(path);
+    }
+    return drives;
   }, [source, ids, width, height]);
   useEffect(() => {
     setSource([]);
@@ -127,8 +136,10 @@ export default function DriveReplay({
         paths.current.forEach((p) => {
           if (p) {
             p.style.opacity = ".38";
-            p.style.strokeDasharray = "none";
-            p.style.strokeDashoffset = "0";
+            for (const line of p.children) {
+              line.style.strokeDasharray = "none";
+              line.style.strokeDashoffset = "0";
+            }
           }
         });
       if (dot.current) dot.current.style.opacity = "0";
@@ -136,7 +147,16 @@ export default function DriveReplay({
     }
     const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const duration = Math.max(12, Math.min(60, routes.length * 0.35)) * 1000;
-    const lengths = paths.current.map((p) => p?.getTotalLength() || 0);
+    const geometry = routes.map((_, i) => {
+      let total = 0;
+      const parts = Array.from(paths.current[i].children, (line) => {
+        const start = total,
+          length = line.getTotalLength();
+        total += length;
+        return { line, start, length };
+      });
+      return { parts, total };
+    });
     let frame,
       last = null,
       shown = -1;
@@ -148,25 +168,36 @@ export default function DriveReplay({
       const position = Math.min(progress.current, 1) * routes.length,
         index = Math.floor(position),
         fraction = position - index;
-      paths.current.forEach((p, i) => {
-        if (!p) return;
-        p.style.opacity = i < index ? ".38" : i === index ? "1" : "0";
-        p.style.strokeDasharray =
-          i === index ? `${lengths[i]} ${lengths[i]}` : "none";
-        p.style.strokeDashoffset =
-          i === index ? String(lengths[i] * (reduced ? 1 : 1 - fraction)) : "0";
-      });
-      if (dot.current && !reduced && index < routes.length) {
-        const p = paths.current[index].getPointAtLength(
-          lengths[index] * fraction,
-        );
-        dot.current.setAttribute("cx", p.x);
-        dot.current.setAttribute("cy", p.y);
-        dot.current.style.opacity = "1";
-      }
       if (shown !== index) {
+        geometry.forEach(({ parts }, i) => {
+          paths.current[i].style.opacity =
+            i < index ? ".38" : i === index ? "1" : "0";
+          if (i !== shown && i !== index) return;
+          for (const { line, length } of parts) {
+            line.style.strokeDasharray =
+              i === index ? `${length} ${length}` : "none";
+            line.style.strokeDashoffset = "0";
+          }
+        });
         shown = index;
         setCount(index);
+      }
+      // Advance across recorded lines by length, skipping gaps between parts.
+      if (index < routes.length) {
+        const { parts, total } = geometry[index];
+        const distance = reduced ? 0 : total * fraction;
+        for (const { line, start, length } of parts) {
+          const offset = distance - start;
+          line.style.strokeDashoffset = String(
+            Math.min(length, Math.max(0, length - offset)),
+          );
+          if (dot.current && !reduced && offset >= 0 && offset < length) {
+            const p = line.getPointAtLength(offset);
+            dot.current.setAttribute("cx", p.x);
+            dot.current.setAttribute("cy", p.y);
+            dot.current.style.opacity = "1";
+          }
+        }
       }
       if (progress.current >= 1) {
         setPhase("done");
@@ -204,20 +235,43 @@ export default function DriveReplay({
       role="img"
       aria-label="Your saved routes, drawn in chronological order"
     >
+      {showGaps &&
+        gaps.size > 0 &&
+        routes.map(({ id, first }, i) => {
+          if (!i || !gaps.has(id) || i > count) return null;
+          const [x1, y1] = routes[i - 1].last;
+          return (
+            <line
+              key={`gap-${id}`}
+              x1={x1}
+              y1={y1}
+              x2={first[0]}
+              y2={first[1]}
+              stroke="var(--gap-color)"
+              strokeWidth={compact ? 2.5 : 2}
+              strokeLinecap="round"
+            >
+              <title>Estimated link across a gap in the Waze recording</title>
+            </line>
+          );
+        })}
       {routes.map((r, i) => (
-        <path
+        <g
           key={r.id}
           ref={(p) => {
             paths.current[i] = p;
           }}
-          d={r.path}
           fill="none"
           stroke="currentColor"
           strokeWidth={compact ? 2 : 1.6}
           strokeLinecap="round"
           strokeLinejoin="round"
           style={{ opacity: 0.38 }}
-        />
+        >
+          {r.parts.map((path, j) => (
+            <path key={j} d={path} />
+          ))}
+        </g>
       ))}
       <circle ref={dot} r="3.5" fill="currentColor" style={{ opacity: 0 }} />
     </svg>
@@ -300,6 +354,17 @@ export default function DriveReplay({
               ? `${loadError} Refresh to try again.`
               : "Saved routes will appear here."}
         </p>
+      )}
+      {gaps.size > 0 && (
+        <button
+          type="button"
+          className="replay-gap-key"
+          aria-pressed={showGaps}
+          onClick={() => setShowGaps((v) => !v)}
+        >
+          {gaps.size === 1 ? "Estimated link" : "Estimated links"} ·{" "}
+          {showGaps ? "Hide" : "Show"}
+        </button>
       )}
     </section>
   );

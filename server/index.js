@@ -4,7 +4,7 @@ import { mkdirSync, existsSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createStore } from "./store.js";
-import { routeCoordinates } from "../src/analytics.js";
+import { routeGeometry } from "../src/analytics.js";
 import { WazeClient } from "./waze-direct.js";
 import { SessionVault } from "./session-vault.js";
 import { syncDrives, REGIONS } from "./sync.js";
@@ -300,7 +300,7 @@ app.get("/api/routes", (req, res) => {
           .map(({ id, start, detail }) => ({
             id,
             start,
-            points: routeCoordinates(JSON.parse(detail)),
+            ...routeGeometry(JSON.parse(detail)),
           }))
           .filter((route) => route.points.length > 1)
       : [],
@@ -327,7 +327,7 @@ app.post("/api/routes", (req, res) => {
           .map(({ id, start, detail }) => ({
             id,
             start,
-            points: routeCoordinates(JSON.parse(detail)),
+            ...routeGeometry(JSON.parse(detail)),
           }))
           .filter((route) => route.points.length > 1)
       : [],

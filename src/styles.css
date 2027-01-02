@@ -2038,9 +2038,34 @@ html[data-theme] .topbar .header-sync:hover {
   }
 }
 .drive-replay {
+  --gap-color: #c27a27;
   margin-bottom: 24px;
   padding: 24px 28px;
   min-width: 0;
+}
+html[data-theme="dark"] .drive-replay {
+  --gap-color: #f1b062;
+}
+.replay-gap-key {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  margin: 0 auto;
+  border: 0;
+  background: transparent;
+  color: var(--secondary-text);
+  font-size: 12px;
+}
+.replay-gap-key::before {
+  content: "";
+  width: 20px;
+  height: 3px;
+  background: var(--gap-color);
+  border-radius: 2px;
+}
+.replay-gap-key[aria-pressed="false"]::before {
+  opacity: 0.35;
 }
 .replay-heading {
   display: flex;

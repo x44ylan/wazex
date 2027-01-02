@@ -41,7 +41,8 @@ import {
   analyze,
   dayKey,
   driveSeconds,
-  routeCoordinates,
+  routeGeometry,
+  splitRoute,
   demoDrives,
 } from "./analytics.js";
 import "./styles.css";
@@ -1592,7 +1593,7 @@ function Heatmap({ drives, timezone, startAtLatest = false }) {
   );
 }
 function RoutePreview({ detail }) {
-  const points = routeCoordinates(detail);
+  const { points, breaks } = routeGeometry(detail);
   if (!points.length)
     return (
       <div className="route-empty">
@@ -1641,13 +1642,17 @@ function RoutePreview({ detail }) {
           </pattern>
         </defs>
         <rect width="600" height="300" fill="url(#grid)" />
-        <polyline
-          points={coords.map((p) => p.join(",")).join(" ")}
-          fill="none"
-          stroke="var(--blue)"
-          strokeWidth="3"
-          strokeLinejoin="round"
-        />
+        {splitRoute({ points: coords, breaks }).map((line, i) => (
+          <polyline
+            key={i}
+            points={line.map((p) => p.join(",")).join(" ")}
+            fill="none"
+            stroke="var(--blue)"
+            strokeWidth="3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        ))}
         <circle
           cx={coords[0][0]}
           cy={coords[0][1]}
